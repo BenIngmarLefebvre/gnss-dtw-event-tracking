@@ -18,7 +18,7 @@ This repository implements a framework for detecting and tracking extreme integr
 ├── calc_anomaly.py           # [script] Seasonal and diurnal anomaly computation
 ├── dtw_all_run.py            # [script] Pairwise DTW event matching across all station pairs
 ├── download_era.py           # [script] ERA5 surface pressure download
-├── download_p.py             # [script] Precipitation data download
+├── download_p.py             # [script] Surface pressure data download
 │
 ├── data_handling.py          # Data loading and preprocessing utilities
 ├── dtw.py                    # DTW implementation
