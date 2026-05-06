@@ -46,21 +46,22 @@ def compute_pvalue_for_event(
     compute_pvalue=True,
 ):
     result_out = {
-        "event_idx": event_idx,
-        "p_value": None,
-        "xc_score": None,
-        "xc_p_value": None,
-        "xc_deriv_shift": None,  
-        "median_shift": None,
-        "weighted_median": None,
-        "max_dist": None,
-        "d": None,
-        "status": "error",
-        "error": None,
-        "length": None,
-        "iqr": None,
-        "timeseries": None,
-        "dtw_path": None,
+        "event_idx":      event_idx,
+        "p_value":        None,
+        "xc_score":       None,
+        "xc_p_value":     None,
+        "xc_deriv_shift": None,
+        "median_shift":   None,
+        "weighted_median":None,
+        "max_dist":       None,
+        "d":              None,
+        "status":         "error",
+        "error":          None,
+        "length":         None,
+        "iqr":            None,
+        "timeseries":     None,
+        "dtw_path":       None,
+        "mc_n":           None,
     }
     try:
         result = dtw_and_timeshift_wraper(
@@ -71,7 +72,7 @@ def compute_pvalue_for_event(
             result_out["status"] = "invalid_return"
             result_out["length"] = 0 if result is None else len(result)
             return result_out
-            
+
         (ev_idx, t1_obs, t2_obs, d, path,
          median_shift, iqr, max_dist, weighted_median,
          xc_deriv_shift) = result
@@ -80,55 +81,50 @@ def compute_pvalue_for_event(
             result_out["status"] = "no_data"
             return result_out
 
-        # --- observed XC score (always computed) ---
         xc_obs = xc_score(t1_obs, t2_obs)
 
         if compute_pvalue:
             if is_mismatch(t1_obs, t2_obs):
                 result_out.update({
-                    "p_value": 1.0,
+                    "p_value":    1.0,
                     "xc_p_value": 1.0,
-                    "xc_score": xc_obs,
-                    "status": "obvious_mismatch"
+                    "xc_score":   xc_obs,
+                    "status":     "obvious_mismatch",
                 })
                 return result_out
-                
+
             Y = build_mc_dataset(
                 t1_obs, compare_ts, event_detect_col, N,
                 event_start=events.loc[event_idx].start,
                 event_end=events.loc[event_idx].end,
             )
-            if Y is None:
+            if Y is None or len(Y) == 0:
                 result_out["status"] = "mc_failed"
                 return result_out
 
+            mc_n_actual = len(Y)
 
-            dists_mc = dtw_batch_zscore(t1_obs, Y, penalty)
-            
-            xc_mc = []
-            mask_mismatch = []
-            
-            for i in range(len(Y)):
+            dists_mc       = dtw_batch_zscore(t1_obs, Y, penalty)
+            xc_mc          = np.empty(mc_n_actual)
+            mask_mismatch  = np.zeros(mc_n_actual, dtype=bool)
+
+            for i in range(mc_n_actual):
                 y_mc = Y[i]
-            
-                mismatch = is_mismatch(t1_obs, y_mc)
-                mask_mismatch.append(mismatch)
-            
-                if mismatch:
-                    xc_mc.append(-1e6)  # XC: schlecht
+                if is_mismatch(t1_obs, y_mc):
+                    mask_mismatch[i] = True
+                    xc_mc[i]         = -1e6
                 else:
-                    xc_mc.append(xc_score(t1_obs, y_mc))
-            
-            xc_mc = np.array(xc_mc)
-            mask_mismatch = np.array(mask_mismatch)
+                    xc_mc[i] = xc_score(t1_obs, y_mc)
+
             dists_mc[mask_mismatch] = 1e6
-            p_value = float(np.mean(dists_mc <= d))
+
+            p_value    = float(np.mean(dists_mc <= d))
             xc_p_value = float(np.mean(xc_mc >= xc_obs))
         else:
-            p_value = np.nan
-            xc_p_value = np.nan
+            p_value      = np.nan
+            xc_p_value   = np.nan
+            mc_n_actual  = None
 
-        # --- gradient channels ---
         E_event_station, E_compare_station = select_event_ts(
             event_ts, compare_ts, events.loc[event_idx], tau, "Wet Grad. E (mm)"
         )
@@ -152,19 +148,20 @@ def compute_pvalue_for_event(
             "xc_p_value":      xc_p_value,
             "median_shift":    median_shift,
             "weighted_median": weighted_median,
-            "xc_deriv_shift":  xc_deriv_shift,   
+            "xc_deriv_shift":  xc_deriv_shift,
             "max_dist":        max_dist,
             "d":               d,
             "status":          "ok",
             "iqr":             iqr,
             "timeseries":      tims,
             "dtw_path":        path_df,
+            "mc_n":            mc_n_actual,
         })
         return result_out
 
     except Exception as e:
         result_out["status"] = "error"
-        result_out["error"] = repr(e)
+        result_out["error"]  = repr(e)
         return result_out
 
 def dtw_and_timeshift_wraper(ev_idx, top_events, event_ts, compare_ts, tau,

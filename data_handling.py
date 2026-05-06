@@ -184,29 +184,69 @@ def select_random_t2(
 
     return np.array([])
 
+def _valid_starts(compare_ts, n, exclude_start=None, exclude_end=None):
+    valid = compare_ts["valid"].values
+    idx   = compare_ts.index
+    m     = len(valid)
+    if m < n:
+        return np.array([], dtype=int)
+
+    # Cumsum-Trick: Anzahl True-Werte in jedem Fenster [i, i+n) in O(m)
+    cum        = np.concatenate(([0], np.cumsum(valid)))
+    window_sum = cum[n:] - cum[:m - n + 1]   # shape: (m-n+1,)
+    candidates = np.where(window_sum == n)[0] # nur vollständig gültige Fenster
+
+    # Event-Fenster ausschließen
+    if exclude_start is not None and exclude_end is not None:
+        slice_starts = idx[candidates]
+        slice_ends   = idx[candidates + n - 1]
+        keep         = (slice_ends < exclude_start) | (slice_starts > exclude_end)
+        candidates   = candidates[keep]
+
+    return candidates
+
 def build_mc_dataset(
     t1_obs,
     compare_ts,
     event_detect_col,
     mc_n,
-    event_start,   
-    event_end,     
+    event_start,
+    event_end,
     dtype=np.float32,
+    max_overlap_frac=0.10,
+    random_state=None,
 ):
-    L = len(t1_obs)
-    Y = np.empty((mc_n, L), dtype=dtype)
+    import bisect
 
-    for i in range(mc_n):
-        random_slice = select_random_t2(
-            t1_obs,
-            compare_ts,
-            event_detect_col,
-            exclude_start=event_start,
-            exclude_end=event_end,
-        )
-        if random_slice is None or len(random_slice) != L:
-            return None
-        Y[i] = random_slice.astype(dtype, copy=False)
+    L        = len(t1_obs)
+    comp     = compare_ts[event_detect_col].values
+    # overlap(s,u) = max(0, L - |s-u|) ≤ max_ol  ⟺  |s-u| ≥ min_gap
+    min_gap  = L - int(np.floor(max_overlap_frac * L))  # e.g. L=100 → min_gap=90
 
+    candidates = _valid_starts(compare_ts, L, event_start, event_end)
+    if len(candidates) == 0:
+        print("[WARN] build_mc_dataset: no valid candidate positions found.")
+        return None
+
+    rng      = np.random.default_rng(random_state)
+    shuffled = rng.permutation(candidates)
+
+    selected_starts = []   # kept sorted for bisect
+    for s in shuffled:
+        # binary search: is there any selected start in (s-min_gap, s+min_gap)?
+        lo = bisect.bisect_left(selected_starts, s - min_gap + 1)
+        if lo < len(selected_starts) and selected_starts[lo] < s + min_gap:
+            continue
+        bisect.insort(selected_starts, s)
+        if len(selected_starts) == mc_n:
+            break
+
+    if len(selected_starts) < mc_n:
+        pass
+        #print(f"[INFO] build_mc_dataset: returning {len(selected_starts)}/{mc_n} slices "
+         #     f"(maximum possible with ≤{max_overlap_frac:.0%} overlap).")
+
+    Y = np.empty((len(selected_starts), L), dtype=dtype)
+    for i, s in enumerate(selected_starts):
+        Y[i] = comp[s : s + L].astype(dtype, copy=False)
     return Y
-    
